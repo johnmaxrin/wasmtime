@@ -4,9 +4,12 @@ use rustix::fs::{Mode, openat};
 use rustix::io;
 use std::fs;
 use std::path::Path;
+use flux_rs::trusted;
 
 /// *Unsandboxed* function similar to `open`, but which does not perform
 /// sandboxing.
+#[trusted]
+#[flux::sig(fn(&fs::File[@id], &Path, &OpenOptions) -> Result<fs::File, OpenUncheckedError>)]
 pub(crate) fn open_unchecked(
     start: &fs::File,
     path: &Path,
@@ -54,3 +57,4 @@ pub(crate) fn open_unchecked(
         _ => Err(OpenUncheckedError::Other(err.into())),
     }
 }
+

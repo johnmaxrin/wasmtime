@@ -33,10 +33,13 @@ mod windows;
 #[cfg(windows)]
 use self::windows as sys;
 
+pub(crate) mod policy;
+
 use maybe_owned_file::MaybeOwnedFile;
 use open_parent::open_parent;
 use open_unchecked_error::*;
 use sys::*;
+
 
 pub(crate) use file_type::FileType;
 pub(crate) use metadata::Metadata;
@@ -289,6 +292,11 @@ pub(crate) fn rename(
     )
 }
 
+
+
+
+
+
 /// Open a directory by performing an `openat`-like operation, ensuring that
 /// the resolution of the path never escapes the directory tree rooted at
 /// `start`.
@@ -296,6 +304,8 @@ pub(crate) fn rename(
 fn open_dir(start: &fs::File, path: &Path) -> io::Result<fs::File> {
     open(start, path, &dir_options())
 }
+
+
 
 pub(crate) fn remove_file(start: &fs::File, path: &Path) -> io::Result<()> {
     #[cfg(target_os = "freebsd")]

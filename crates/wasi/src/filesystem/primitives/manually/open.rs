@@ -29,11 +29,20 @@ pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::
 }
 
 /// Context for performing manual component-at-a-time path resolution.
+/// 
+
+
+
+/// FLUX REFINEMENT
+/// You can go up as many times as you went down. 
+/// depth is the stack height. It always equals dirs.len() because the field type says so.
+#[flux_rs::refined_by(depth: int)]
 struct Context<'start> {
     /// The current base directory handle for path lookups.
     base: MaybeOwnedFile<'start>,
 
     /// The stack of directory handles below the base.
+    #[flux_rs::field(Vec<MaybeOwnedFile>[depth])]
     dirs: Vec<MaybeOwnedFile<'start>>,
 
     /// The current worklist stack of path components to process.
