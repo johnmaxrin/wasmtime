@@ -30,6 +30,9 @@ flux_rs::defs !
     // Containment Predicate
     // A file descriptor refers to an object beneath a sandbox root.
     fn beneath(file: int, root: int) -> bool;
+
+    // Qualifiers
+    local qualifier DoneorEq(a: int, b: int, f: bool) {f || a == b}
 }
 
 

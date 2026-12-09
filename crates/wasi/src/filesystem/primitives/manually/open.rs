@@ -19,6 +19,10 @@ use {
     windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY,
 };
 
+flux_rs::defs! {
+    use crate::filesystem::primitives::policy::DoneorEq;
+}
+
 /// Implement `open` by breaking up the path into components, resolving each
 /// component individually, and resolving symbolic links manually.
 #[flux_rs::ignore]
@@ -86,7 +90,15 @@ struct Context<'start> {
 impl<'start> Context<'start> {
     /// Construct a new instance of `Self`.
     
-    #[flux_rs::ignore]
+    // #[flux_rs::trusted]
+    #[flux_rs::sig(fn(
+            MaybeOwnedFile,
+            &Path,
+            &OpenOptions,
+            Option<&mut PathBuf>)
+
+            -> Context[0,0,false]
+    )]
     fn new(
         start: MaybeOwnedFile<'start>,
         path: &'start Path,
@@ -187,6 +199,13 @@ impl<'start> Context<'start> {
     }
 
     /// Handle a "." path component.
+
+    #[flux_rs::sig(fn(
+        self: &mut Self[@d, @c, @dn] 
+        ) -> io::Result<()>
+        requires d >= 0 && (dn || d == c)
+        ensures self: Self[d,c,dn]
+    )]
     fn cur_dir(&mut self) -> io::Result<()> {
         // This is a no-op. If this occurs at the end of the path, it does
         // imply that we need search access to the directory, and it requires
@@ -457,7 +476,8 @@ impl<'start> Context<'start> {
 /// need `'start`, but using them makes it easier to store them in the
 /// `Context` struct.
 
-#[flux_rs::ignore]
+//#[flux_rs::ignore]
+#[flux_rs::qualifiers(DoneorEq)]
 pub(super) fn internal_open<'start>(
     start: MaybeOwnedFile<'start>,
     path: &'start Path,
@@ -474,6 +494,9 @@ pub(super) fn internal_open<'start>(
     let mut ctx = Context::new(start, path, options, canonical_path);
 
     while let Some(c) = ctx.components.pop() {
+        
+        // let _ = ctx.dirs.pop(); // Flux NTest: Example 4
+
         match c {
             CowComponent::PrefixOrRootDir => return Err(errors::escape_attempt()),
             CowComponent::CurDir => ctx.cur_dir()?,
