@@ -526,6 +526,7 @@ impl Descriptor {
         }
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn sync_data(&self) -> Result<(), ErrorCode> {
         match self {
             Self::File(f) => {
@@ -623,6 +624,7 @@ impl Descriptor {
         }
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn sync(&self) -> Result<(), ErrorCode> {
         match self {
             Self::File(f) => {
@@ -877,6 +879,7 @@ impl Dir {
         &self.dir
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn create_directory_at(&self, path: String) -> Result<(), ErrorCode> {
         if self.perms.write_not_permitted() {
             return Err(ErrorCode::NotPermitted);
@@ -886,6 +889,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn stat_at(
         &self,
         path_flags: PathFlags,
@@ -902,6 +906,7 @@ impl Dir {
         Ok(ret)
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn set_times_at(
         &self,
         path_flags: PathFlags,
@@ -926,6 +931,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn link_at(
         &self,
         old_path_flags: PathFlags,
@@ -958,6 +964,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn open_at(
         &self,
         path_flags: PathFlags,
@@ -1083,6 +1090,7 @@ impl Dir {
         }
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn readlink_at(&self, path: String) -> Result<String, ErrorCode> {
         let link = self
             .run_blocking(move |d| crate::filesystem::primitives::read_link(d, path.as_ref()))
@@ -1092,6 +1100,7 @@ impl Dir {
             .or(Err(ErrorCode::IllegalByteSequence))
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn remove_directory_at(&self, path: String) -> Result<(), ErrorCode> {
         if self.perms.write_not_permitted() {
             return Err(ErrorCode::NotPermitted);
@@ -1101,6 +1110,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn rename_at(
         &self,
         old_path: String,
@@ -1129,6 +1139,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn symlink_at(
         &self,
         src_path: String,
@@ -1142,6 +1153,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn unlink_file_at(&self, path: String) -> Result<(), ErrorCode> {
         if self.perms.write_not_permitted() {
             return Err(ErrorCode::NotPermitted);
@@ -1151,6 +1163,7 @@ impl Dir {
         Ok(())
     }
 
+    #[flux_rs::ignore]
     pub(crate) async fn metadata_hash_at(
         &self,
         path_flags: PathFlags,

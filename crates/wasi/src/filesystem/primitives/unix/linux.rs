@@ -193,6 +193,7 @@ pub(crate) fn set_times_fast(
     Ok(true)
 }
 
+#[flux_rs::ignore]
 pub(crate) fn set_times_fallback(
     start: &fs::File,
     path: &Path,

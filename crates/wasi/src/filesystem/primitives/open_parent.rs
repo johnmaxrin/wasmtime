@@ -14,6 +14,7 @@ use std::path::{Component, Path};
 /// including `..` or an absolute path).
 /// 
 
+#[flux_rs::ignore]
 pub(crate) fn open_parent<'path, 'borrow>(
     start: MaybeOwnedFile<'borrow>,
     path: &'path Path,

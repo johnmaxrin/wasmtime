@@ -60,12 +60,15 @@ pub(crate) const MAX_SYMLINK_EXPANSIONS: u8 = 40;
 
 pub(super) use oflags::*;
 
+
+#[flux_rs::ignore]
 pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
     let start = MaybeOwnedFile::borrowed(start);
     let (dir, basename) = open_parent(start, path)?;
     read_link_unchecked(&dir, basename.as_ref(), PathBuf::new())
 }
 
+#[flux_rs::ignore]
 pub(crate) fn set_times_nofollow(
     start: &fs::File,
     path: &Path,
@@ -93,6 +96,7 @@ pub(crate) fn set_times_nofollow(
     )?)
 }
 
+#[flux_rs::ignore]
 pub(crate) fn set_times(
     start: &fs::File,
     path: &Path,

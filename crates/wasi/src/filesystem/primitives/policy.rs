@@ -43,6 +43,12 @@ enum Option<T> {
 }
 
 #[flux_rs::extern_spec]
+impl<T> Vec<T> {
+    #[flux_rs::sig(fn(usize) -> Vec<T>[0])]
+    fn with_capacity(capacity: usize) -> Vec<T>;
+}
+
+#[flux_rs::extern_spec]
 #[flux_rs::refined_by(len: int)]
 struct Vec<T, A: Allocator = Global>;
 

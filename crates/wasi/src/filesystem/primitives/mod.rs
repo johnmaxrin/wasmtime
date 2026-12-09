@@ -70,6 +70,8 @@ pub(crate) fn set_times_on_fd(
     fd.set_times(times)
 }
 
+
+#[flux_rs::ignore]
 pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::Result<fs::File> {
     #[cfg(any(
         windows,
@@ -103,6 +105,8 @@ pub(crate) enum FollowSymlinks {
 /// Perform a `readlinkat`-like operation, ensuring that the resolution of the
 /// path never escapes the directory tree rooted at `start`, and additionally
 /// verifying that the link target is not absolute.
+
+#[flux_rs::ignore]
 pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
     // On most platforms `read_link` is implemented by `open`ing up the parent
     // component of the path and then calling `read_link_unchecked` on the last
@@ -133,6 +137,7 @@ pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
 /// returned if the target path is absolute.
 #[cfg(not(windows))]
 #[inline]
+#[flux_rs::ignore]
 pub(crate) fn symlink(old_path: &Path, new_start: &fs::File, new_path: &Path) -> io::Result<()> {
     // Don't allow creating symlinks to absolute paths. This isn't strictly
     // necessary to preserve the sandbox, since `open` will refuse to follow
@@ -191,6 +196,8 @@ pub(crate) fn symlink_dir(
 ///
 /// This is implemented by `open`ing up the parent component of the path and
 /// then calling `create_dir_unchecked` on the last component.
+
+#[flux_rs::ignore]
 pub(crate) fn create_dir(start: &fs::File, path: &Path) -> io::Result<()> {
     let start = MaybeOwnedFile::borrowed(start);
 
@@ -209,6 +216,8 @@ pub(crate) fn create_dir(start: &fs::File, path: &Path) -> io::Result<()> {
 ///
 /// This is implemented by `open`ing up the parent component of each path and
 /// then calling `hard_link_unchecked` on the last components.
+
+#[flux_rs::ignore]
 pub(crate) fn hard_link(
     old_start: &fs::File,
     old_path: &Path,
@@ -234,6 +243,7 @@ pub(crate) fn hard_link(
 ///
 /// This is implemented by `open`ing up the parent component of each path and
 /// then calling `rename_unchecked` on the last components.
+#[flux_rs::ignore]
 pub(crate) fn rename(
     old_start: &fs::File,
     old_path: &Path,
@@ -301,12 +311,14 @@ pub(crate) fn rename(
 /// the resolution of the path never escapes the directory tree rooted at
 /// `start`.
 #[inline]
+#[flux_rs::ignore]
 fn open_dir(start: &fs::File, path: &Path) -> io::Result<fs::File> {
     open(start, path, &dir_options())
 }
 
 
 
+#[flux_rs::ignore]
 pub(crate) fn remove_file(start: &fs::File, path: &Path) -> io::Result<()> {
     #[cfg(target_os = "freebsd")]
     if sys::remove_file_fast(start, path)? {
@@ -318,6 +330,7 @@ pub(crate) fn remove_file(start: &fs::File, path: &Path) -> io::Result<()> {
     remove_file_unchecked(&dir, basename.as_ref())
 }
 
+#[flux_rs::ignore]
 pub(crate) fn remove_dir(start: &fs::File, path: &Path) -> io::Result<()> {
     // FreeBSD's kernel removes a symlink's target for `link/`, so leave
     // trailing slashes to the checks below.
@@ -349,6 +362,7 @@ pub(crate) fn remove_dir(start: &fs::File, path: &Path) -> io::Result<()> {
     remove_dir_unchecked(&dir, basename.as_ref())
 }
 
+#[flux_rs::ignore]
 pub(crate) fn stat(start: &fs::File, path: &Path, follow: FollowSymlinks) -> io::Result<Metadata> {
     // Optimization: if path has exactly one component and it's not ".." or
     // anything non-normal and we're not following symlinks we can go straight

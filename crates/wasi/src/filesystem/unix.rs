@@ -116,6 +116,7 @@ pub(crate) fn metadata_hash(file: &File) -> io::Result<MetadataHashValue> {
     Ok(MetadataHashValue::new(file_identity(file)?))
 }
 
+#[flux_rs::ignore]
 pub(crate) fn metadata_hash_at(
     start: &File,
     path: &Path,
@@ -134,6 +135,7 @@ pub(crate) fn stat(f: &std::fs::File) -> io::Result<DescriptorStat> {
     Ok(DescriptorStat::new(&meta, meta.nlink()))
 }
 
+#[flux_rs::ignore]
 pub(crate) fn stat_at(
     start: &File,
     path: &Path,

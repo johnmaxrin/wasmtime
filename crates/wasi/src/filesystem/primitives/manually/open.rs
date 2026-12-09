@@ -21,6 +21,7 @@ use {
 
 /// Implement `open` by breaking up the path into components, resolving each
 /// component individually, and resolving symbolic links manually.
+#[flux_rs::ignore]
 pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::Result<fs::File> {
     let mut symlink_count = 0;
     let start = MaybeOwnedFile::borrowed(start);
@@ -36,7 +37,8 @@ pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::
 /// FLUX REFINEMENT
 /// You can go up as many times as you went down. 
 /// depth is the stack height. It always equals dirs.len() because the field type says so.
-#[flux_rs::refined_by(depth: int)]
+#[flux_rs::refined_by(depth: int, canon: int, done: bool)]
+#[flux_rs::invariant(depth >= 0 && (done || depth == canon))]
 struct Context<'start> {
     /// The current base directory handle for path lookups.
     base: MaybeOwnedFile<'start>,
@@ -49,6 +51,7 @@ struct Context<'start> {
     components: Vec<CowComponent<'start>>,
 
     /// If requested, the canonical path is constructed here.
+    #[flux_rs::field(CanonicalPath[canon, done])]
     canonical_path: CanonicalPath<'start>,
 
     /// Does the path end in `/` or similar, so it requires a directory?
@@ -71,8 +74,19 @@ struct Context<'start> {
     reuse: PathBuf,
 }
 
+    // PROBE; REMOVE LATER
+    #[flux_rs::trusted]
+    #[flux_rs::sig(fn(bool[true]))]
+    fn prove(_b: bool) {}
+
+
+
+    // PROBE END
+
 impl<'start> Context<'start> {
     /// Construct a new instance of `Self`.
+    
+    #[flux_rs::ignore]
     fn new(
         start: MaybeOwnedFile<'start>,
         path: &'start Path,
@@ -181,28 +195,58 @@ impl<'start> Context<'start> {
         Ok(())
     }
 
+
+
     /// Handle a ".." path component.
+    // FLUX SPEC (Weaker) that says 
+    // depth is either unchanged or one lower:
+    // depth never goes below zero.
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn]) -> io::Result<()>
+        requires d>=0 && (dn || d == c)
+        ensures self: Self{v: v.depth == d-1 || v.depth == d} )]
+    // FLUX SPEC
     fn parent_dir(&mut self) -> io::Result<()> {
         // We hold onto all the parent directory descriptors so that we
         // don't have to re-open anything when we encounter a `..`. This
         // way, even if the directory is concurrently moved, we don't have
         // to worry about `..` leaving the sandbox.
+
+        // FLUX CHECK
+        // Now the Err exits happen before any change, and only Ok changes depth.
+        if self.dirs.len() == 0 {
+            return Err(errors::escape_attempt());
+        }
+        // FLUX CHECK 
+
+        // Check that we have permission to look up `..`.
+        self.check_dot_access()?;
+        
+       let before = self.dirs.len();
         match self.dirs.pop() {
             Some(dir) => {
-                // Check that we have permission to look up `..`.
-                self.check_dot_access()?;
-
                 // Looks good.
                 self.base = dir;
             }
             None => return Err(errors::escape_attempt()),
         }
+
         assert!(self.canonical_path.pop());
 
         Ok(())
     }
 
     /// Handle a "normal" path component.
+
+    #[flux_rs::sig(fn(
+        self: &mut Self[@d, @c, @dn],
+        &OsStr,
+        &OpenOptions,
+        &mut u8 ) -> io::Result<()>
+        
+        requires d >=0 && (d == c || dn)
+        ensures self: Self{v: v.depth == d || v.depth == d+1}
+    )]
+
     fn normal(
         &mut self,
         one: &OsStr,
@@ -254,7 +298,11 @@ impl<'start> Context<'start> {
                 // Normal case
                 let prev_base = self.base.descend_to(MaybeOwnedFile::owned(file));
                 self.dirs.push(prev_base);
-                self.canonical_path.push(one);
+
+                self.canonical_path.push(one); // Flux Example 2: Comment this line
+                                               // done is not known to be true here
+
+                // let _ = self.dirs.pop(); -> Flux Example 1 
 
                 Ok(())
             }
@@ -282,7 +330,7 @@ impl<'start> Context<'start> {
                 // canonical path, even if we couldn't open it.
                 if self.components.is_empty() && err.kind() != io::ErrorKind::InvalidInput {
                     self.canonical_path.push(one);
-                    self.canonical_path.complete();
+                    self.canonical_path.complete(); // Flux Example 3
                 }
                 Err(err)
             }
@@ -290,6 +338,9 @@ impl<'start> Context<'start> {
     }
 
     /// Dereference one symlink level.
+    #[flux_rs::trusted]
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], &OsStr, &mut u8) -> io::Result<()>
+    ensures self: Self[d, c, dn])]
     fn symlink(&mut self, one: &OsStr, symlink_count: &mut u8) -> io::Result<()> {
         let destination =
             read_link_one(&self.base, one, symlink_count, mem::take(&mut self.reuse))?;
@@ -297,6 +348,9 @@ impl<'start> Context<'start> {
     }
 
     /// Push the components of `destination` onto the worklist stack.
+    #[flux_rs::trusted]
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], PathBuf) -> io::Result<()>
+    ensures self: Self[d, c, dn])]
     fn push_symlink_destination(&mut self, destination: PathBuf) -> io::Result<()> {
         let at_end = self.components.is_empty();
         let trailing_slash = path_has_trailing_slash(&destination);
@@ -368,6 +422,11 @@ impl<'start> Context<'start> {
 
     /// Check whether this is the last component and we don't need
     /// to dereference; otherwise call `Self::symlink`.
+
+    //#[flux_rs::trusted]
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], &OsStr, &mut u8, FollowSymlinks, io::Error) -> io::Result<()>
+    requires d >= 0 && (dn || d == c)
+    ensures self: Self{v: v.depth == d && (!dn || v.done)})]
     fn maybe_last_component_symlink(
         &mut self,
         one: &OsStr,
@@ -397,6 +456,8 @@ impl<'start> Context<'start> {
 /// A note on lifetimes: `path` and `canonical_path` here don't strictly
 /// need `'start`, but using them makes it easier to store them in the
 /// `Context` struct.
+
+#[flux_rs::ignore]
 pub(super) fn internal_open<'start>(
     start: MaybeOwnedFile<'start>,
     path: &'start Path,
@@ -443,6 +504,8 @@ pub(super) fn internal_open<'start>(
 }
 
 /// Implement manual `stat` in a similar manner as manual `open`.
+
+#[flux_rs::ignore]
 pub(crate) fn stat(start: &fs::File, path: &Path, follow: FollowSymlinks) -> io::Result<Metadata> {
     // POSIX returns `ENOENT` on an empty path. TODO: On Windows, we should
     // be compatible with what Windows does instead.
