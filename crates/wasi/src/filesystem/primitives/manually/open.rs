@@ -23,6 +23,14 @@ flux_rs::defs! {
     use crate::filesystem::primitives::policy::DoneorEq;
 }
 
+#[flux_rs::trusted]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
+    -> Result<fs::File{f: f.root == r}, OpenUncheckedError>)]
+pub(crate) fn open_unchecked_child(start: &fs::File, path: &Path, options: &OpenOptions)
+    -> Result<fs::File, OpenUncheckedError> {
+    open_unchecked(start, path, options)
+}
+
 /// Implement `open` by breaking up the path into components, resolving each
 /// component individually, and resolving symbolic links manually.
 #[flux_rs::ignore]
@@ -41,14 +49,15 @@ pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::
 /// FLUX REFINEMENT
 /// You can go up as many times as you went down. 
 /// depth is the stack height. It always equals dirs.len() because the field type says so.
-#[flux_rs::refined_by(depth: int, canon: int, done: bool)]
+#[flux_rs::refined_by(depth: int, canon: int, done: bool, base_owned:bool, base_id: int, root: int)]
 #[flux_rs::invariant(depth >= 0 && (done || depth == canon))]
 struct Context<'start> {
     /// The current base directory handle for path lookups.
+    #[flux_rs::field(MaybeOwnedFile[base_owned, base_id, root])] 
     base: MaybeOwnedFile<'start>,
 
     /// The stack of directory handles below the base.
-    #[flux_rs::field(Vec<MaybeOwnedFile>[depth])]
+    #[flux_rs::field(Vec<MaybeOwnedFile{f: f.root == root}>[depth])]
     dirs: Vec<MaybeOwnedFile<'start>>,
 
     /// The current worklist stack of path components to process.
@@ -92,12 +101,12 @@ impl<'start> Context<'start> {
     
     // #[flux_rs::trusted]
     #[flux_rs::sig(fn(
-            MaybeOwnedFile,
+            MaybeOwnedFile[@o, @id, @r],
             &Path,
             &OpenOptions,
             Option<&mut PathBuf>)
 
-            -> Context[0,0,false]
+            -> Context[0,0,false,o, id, r]
     )]
     fn new(
         start: MaybeOwnedFile<'start>,
@@ -201,10 +210,10 @@ impl<'start> Context<'start> {
     /// Handle a "." path component.
 
     #[flux_rs::sig(fn(
-        self: &mut Self[@d, @c, @dn] 
+        self: &mut Self[@d, @c, @dn, @o, @id, @root] 
         ) -> io::Result<()>
         requires d >= 0 && (dn || d == c)
-        ensures self: Self[d,c,dn]
+        ensures self: Self[d,c,dn,o, id, root]
     )]
     fn cur_dir(&mut self) -> io::Result<()> {
         // This is a no-op. If this occurs at the end of the path, it does
@@ -220,9 +229,9 @@ impl<'start> Context<'start> {
     // FLUX SPEC (Weaker) that says 
     // depth is either unchanged or one lower:
     // depth never goes below zero.
-    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn]) -> io::Result<()>
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root]) -> io::Result<()>
         requires d>=0 && (dn || d == c)
-        ensures self: Self{v: v.depth == d-1 || v.depth == d} )]
+        ensures self: Self{v: (v.depth == d-1 || v.depth == d) && v.root == root} )]
     // FLUX SPEC
     fn parent_dir(&mut self) -> io::Result<()> {
         // We hold onto all the parent directory descriptors so that we
@@ -257,7 +266,7 @@ impl<'start> Context<'start> {
     /// Handle a "normal" path component.
 
     #[flux_rs::sig(fn(
-        self: &mut Self[@d, @c, @dn],
+        self: &mut Self[@d, @c, @dn, @o, @id, @root],
         &OsStr,
         &OpenOptions,
         &mut u8 ) -> io::Result<()>
@@ -283,7 +292,7 @@ impl<'start> Context<'start> {
 
         let dir_required = self.dir_required || use_options.dir_required;
 
-        match open_unchecked(
+        match open_unchecked_child(
             &self.base,
             one.as_ref(),
             use_options
@@ -358,8 +367,8 @@ impl<'start> Context<'start> {
 
     /// Dereference one symlink level.
     #[flux_rs::trusted]
-    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], &OsStr, &mut u8) -> io::Result<()>
-    ensures self: Self[d, c, dn])]
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root], &OsStr, &mut u8) -> io::Result<()>
+    ensures self: Self[d, c, dn, o, id, root])]
     fn symlink(&mut self, one: &OsStr, symlink_count: &mut u8) -> io::Result<()> {
         let destination =
             read_link_one(&self.base, one, symlink_count, mem::take(&mut self.reuse))?;
@@ -368,8 +377,8 @@ impl<'start> Context<'start> {
 
     /// Push the components of `destination` onto the worklist stack.
     #[flux_rs::trusted]
-    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], PathBuf) -> io::Result<()>
-    ensures self: Self[d, c, dn])]
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root], PathBuf) -> io::Result<()>
+    ensures self: Self[d, c, dn, o, id, root])]
     fn push_symlink_destination(&mut self, destination: PathBuf) -> io::Result<()> {
         let at_end = self.components.is_empty();
         let trailing_slash = path_has_trailing_slash(&destination);
@@ -443,7 +452,7 @@ impl<'start> Context<'start> {
     /// to dereference; otherwise call `Self::symlink`.
 
     //#[flux_rs::trusted]
-    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn], &OsStr, &mut u8, FollowSymlinks, io::Error) -> io::Result<()>
+    #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root], &OsStr, &mut u8, FollowSymlinks, io::Error) -> io::Result<()>
     requires d >= 0 && (dn || d == c)
     ensures self: Self{v: v.depth == d && (!dn || v.done)})]
     fn maybe_last_component_symlink(

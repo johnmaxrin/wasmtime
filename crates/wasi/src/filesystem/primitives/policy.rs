@@ -35,7 +35,7 @@ flux_rs::defs !
     local qualifier DoneorEq(a: int, b: int, f: bool) {f || a == b}
 }
 
-
+// FLUX EXTERN SPECS
 #[flux_rs::extern_spec]
 #[flux_rs::refined_by(is_some: bool)]
 enum Option<T> {
@@ -72,6 +72,12 @@ impl<T, A: Allocator> Vec<T, A> {
 }
 
 
+
+
+// FLUX EXTERN SPECS END
+
+
+
 /// FLUX: TRUST
 /// Specification for `replace` function.
 /// The state transition performed by std::mem::replace
@@ -93,11 +99,11 @@ fn replace<T>(dest: &mut T, src: T) -> T;
 // struct File;
 
 #[extern_spec(std::os::fd)]
-#[flux::refined_by(object_id: int)]
+#[flux::refined_by(object_id: int, root: int)]
 struct OwnedFd;
 
 #[extern_spec(std::os::fd)]
-#[flux::refined_by(object_id: int)]
+#[flux::refined_by(object_id: int, root: int)]
 struct BorrowedFd<'fd>;
 
 
@@ -109,7 +115,7 @@ struct BorrowedFd<'fd>;
 #[extern_spec]
 impl std::convert::From<OwnedFd> for std::fs::File {
     #[flux::sig(
-    fn(owned_fd: OwnedFd[@id]) -> std::fs::File[id] )]
+    fn(owned_fd: OwnedFd[@id, @root]) -> std::fs::File[id, root] )]
     fn from(owned_fd: OwnedFd) -> std::fs::File;
 }
 

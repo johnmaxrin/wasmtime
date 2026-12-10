@@ -25,28 +25,31 @@ use crate::filesystem::primitives::OpenUncheckedError;
 /// [`Cow`]: std::borrow::Cow
 /// 
 
+
+// 1. Tell Flux that std::fs::File is indexed by an integer (or custom sort) `id`
+// Tag every File with a root index, meaning the start handle it was derived from
+#[flux_rs::extern_spec(std::fs)]
+#[flux::refined_by(id: int, root: int)]
+struct File;
+
 /// FLUX: Note 
 /// false means borrowed
 /// true means owned 
 #[flux::refined_by(
     is_owned: bool, 
     obj_id: int,
+    root: int
 )]
 
 pub(super) enum MaybeOwnedFile<'borrow> {
-    #[flux::variant((&fs::File[@id]) -> MaybeOwnedFile[false, id])]
+    #[flux::variant((&fs::File[@id, @root]) -> MaybeOwnedFile[false, id, root])]
     Borrowed(&'borrow fs::File),
 
-    #[flux::variant((fs::File[@id]) -> MaybeOwnedFile[true, id])]
+    #[flux::variant((fs::File[@id,@root]) -> MaybeOwnedFile[true, id, root])]
     Owned(fs::File),
 }
 
 
-
-// 1. Tell Flux that std::fs::File is indexed by an integer (or custom sort) `id`
-#[flux_rs::extern_spec(std::fs)]
-#[flux::refined_by(id: int)]
-struct File;
 
 
 
@@ -56,7 +59,7 @@ impl<'borrow> MaybeOwnedFile<'borrow> {
     /// FLUX: Note
     /// Returns a MaybeOwnedFile[false]
     /// Meaning the file is not owned
-    #[flux::sig(fn (file: &fs::File[@id]) -> MaybeOwnedFile[false, id])] 
+    #[flux::sig(fn (file: &fs::File[@id, @root]) -> MaybeOwnedFile[false, id, root])] 
     pub(super) fn borrowed(file: &'borrow fs::File) -> Self {
         Self::Borrowed(file)
     }
@@ -67,7 +70,7 @@ impl<'borrow> MaybeOwnedFile<'borrow> {
     /// Returns a MaybeOwnedFile[true]
     /// Meaning the file is owned 
     /// FLUX: Note End
-    #[flux::sig(fn (file: fs::File[@id]) -> MaybeOwnedFile[true, id])] 
+    #[flux::sig(fn (file: fs::File[@id, @root]) -> MaybeOwnedFile[true, id, root])] 
     pub(super) fn owned(file: fs::File) -> Self {
         Self::Owned(file)
     }
@@ -89,7 +92,8 @@ impl<'borrow> MaybeOwnedFile<'borrow> {
 
     /// Produce an owned `File`. This uses `open` on "." if needed to convert a
     /// borrowed `File` to an owned one.
-    #[flux::sig(fn(MaybeOwnedFile[@owned, @id], &OpenOptions) -> Result<fs::File[id], io::Error>)]
+    #[flux::sig(fn(MaybeOwnedFile[@owned, @id, @root], &OpenOptions) -> 
+        Result<fs::File[id, root], io::Error>)]
     pub(super) fn into_file(self, options: &OpenOptions) -> io::Result<fs::File> {
         match self {
             Self::Owned(file) => Ok(file),
@@ -104,7 +108,7 @@ impl<'borrow> MaybeOwnedFile<'borrow> {
 }
 
 #[flux_rs::trusted]
-#[flux::sig(fn(&fs::File[@id], &Path, &OpenOptions) -> Result<fs::File[id], OpenUncheckedError>)]
+#[flux::sig(fn(&fs::File[@id, @root], &Path, &OpenOptions) -> Result<fs::File[id, root], OpenUncheckedError>)]
 pub(crate) fn open_unchecked_dot(
     start: &fs::File,
     path: &Path,
@@ -113,12 +117,22 @@ pub(crate) fn open_unchecked_dot(
     open_unchecked(start, path, options)
 }
 
+#[flux_rs::trusted]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
+    -> Result<fs::File{f: f.root == r}, OpenUncheckedError>)]
+pub(crate) fn open_unchecked_child(start: &fs::File, path: &Path, options: &OpenOptions)
+    -> Result<fs::File, OpenUncheckedError> {
+    open_unchecked(start, path, options)
+}
 
 
 impl<'borrow> Deref for MaybeOwnedFile<'borrow> {
-    type Target = fs::File;
+    
+    type Target = fs::File; 
 
     #[inline]
+    #[flux_rs::sig(fn(&MaybeOwnedFile[@o, @id, @root])
+        -> &<MaybeOwnedFile as Deref>::Target[id, root])]
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Borrowed(file) => file,
