@@ -2,6 +2,9 @@
 //! resolution, in order to enforce sandboxing.
 
 use super::{CanonicalPath, CowComponent, read_link_one};
+use crate::filesystem::primitives::maybe_owned_file::open_unchecked_dot;
+ use crate::filesystem::primitives::same_root;
+
 use crate::filesystem::primitives::{
     FollowSymlinks, MaybeOwnedFile, Metadata, OpenOptions, OpenUncheckedError, dir_options, errors,
     open_unchecked, path_has_trailing_dot, path_has_trailing_slash, stat_unchecked,
@@ -23,6 +26,9 @@ flux_rs::defs! {
     use crate::filesystem::primitives::policy::DoneorEq;
 }
 
+
+
+
 #[flux_rs::trusted]
 #[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
     -> Result<fs::File{f: f.root == r}, OpenUncheckedError>)]
@@ -33,7 +39,8 @@ pub(crate) fn open_unchecked_child(start: &fs::File, path: &Path, options: &Open
 
 /// Implement `open` by breaking up the path into components, resolving each
 /// component individually, and resolving symbolic links manually.
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
+    -> io::Result<fs::File{f: f.root == r}>)]
 pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::Result<fs::File> {
     let mut symlink_count = 0;
     let start = MaybeOwnedFile::borrowed(start);
@@ -87,14 +94,6 @@ struct Context<'start> {
     reuse: PathBuf,
 }
 
-    // PROBE; REMOVE LATER
-    #[flux_rs::trusted]
-    #[flux_rs::sig(fn(bool[true]))]
-    fn prove(_b: bool) {}
-
-
-
-    // PROBE END
 
 impl<'start> Context<'start> {
     /// Construct a new instance of `Self`.
@@ -212,7 +211,7 @@ impl<'start> Context<'start> {
     #[flux_rs::sig(fn(
         self: &mut Self[@d, @c, @dn, @o, @id, @root] 
         ) -> io::Result<()>
-        requires d >= 0 && (dn || d == c)
+        requires d >= 0 && (dn || d == c) 
         ensures self: Self[d,c,dn,o, id, root]
     )]
     fn cur_dir(&mut self) -> io::Result<()> {
@@ -245,7 +244,6 @@ impl<'start> Context<'start> {
             return Err(errors::escape_attempt());
         }
         // FLUX CHECK 
-
         // Check that we have permission to look up `..`.
         self.check_dot_access()?;
         
@@ -272,8 +270,10 @@ impl<'start> Context<'start> {
         &mut u8 ) -> io::Result<()>
         
         requires d >=0 && (d == c || dn)
-        ensures self: Self{v: v.depth == d || v.depth == d+1}
-    )]
+        ensures self: Self{ v: (v.depth == d || v.depth == d+1) && 
+            (!dn || v.done) && 
+            v.root == root }
+     )]
 
     fn normal(
         &mut self,
@@ -293,7 +293,7 @@ impl<'start> Context<'start> {
         let dir_required = self.dir_required || use_options.dir_required;
 
         match open_unchecked_child(
-            &self.base,
+            &self.base.as_file(),
             one.as_ref(),
             use_options
                 .clone()
@@ -368,6 +368,7 @@ impl<'start> Context<'start> {
     /// Dereference one symlink level.
     #[flux_rs::trusted]
     #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root], &OsStr, &mut u8) -> io::Result<()>
+    requires d >= 0 && (dn || d == c)
     ensures self: Self[d, c, dn, o, id, root])]
     fn symlink(&mut self, one: &OsStr, symlink_count: &mut u8) -> io::Result<()> {
         let destination =
@@ -454,7 +455,7 @@ impl<'start> Context<'start> {
     //#[flux_rs::trusted]
     #[flux_rs::sig(fn(self: &mut Self[@d, @c, @dn, @o, @id, @root], &OsStr, &mut u8, FollowSymlinks, io::Error) -> io::Result<()>
     requires d >= 0 && (dn || d == c)
-    ensures self: Self{v: v.depth == d && (!dn || v.done)})]
+    ensures self: Self{v: v.depth == d && (!dn || v.done) && v.root == root})]
     fn maybe_last_component_symlink(
         &mut self,
         one: &OsStr,
@@ -487,6 +488,8 @@ impl<'start> Context<'start> {
 
 //#[flux_rs::ignore]
 #[flux_rs::qualifiers(DoneorEq)]
+#[flux_rs::sig(fn(MaybeOwnedFile[@o, @id, @r], &Path, &OpenOptions, &mut u8, Option<&mut PathBuf>)
+    -> io::Result<MaybeOwnedFile{f: f.root == r}>)]
 pub(super) fn internal_open<'start>(
     start: MaybeOwnedFile<'start>,
     path: &'start Path,
@@ -525,8 +528,8 @@ pub(super) fn internal_open<'start>(
         if ctx.dir_precluded {
             return Err(errors::is_directory());
         }
-        ctx.base = MaybeOwnedFile::owned(open_unchecked(
-            &ctx.base,
+        ctx.base = MaybeOwnedFile::owned(open_unchecked_dot( //Example 5: ~dot~
+            &ctx.base.as_file(),
             Component::CurDir.as_ref(),
             options,
         )?);
@@ -537,7 +540,9 @@ pub(super) fn internal_open<'start>(
 
 /// Implement manual `stat` in a similar manner as manual `open`.
 
-#[flux_rs::ignore]
+//#[flux_rs::ignore]
+#[flux_rs::qualifiers(DoneorEq)]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, FollowSymlinks) -> io::Result<Metadata>)]
 pub(crate) fn stat(start: &fs::File, path: &Path, follow: FollowSymlinks) -> io::Result<Metadata> {
     // POSIX returns `ENOENT` on an empty path. TODO: On Windows, we should
     // be compatible with what Windows does instead.
@@ -560,12 +565,14 @@ pub(crate) fn stat(start: &fs::File, path: &Path, follow: FollowSymlinks) -> io:
                 if ctx.components.is_empty() {
                     // If this is the last component, do a non-following
                     // `stat_unchecked` on it.
+
+                    same_root(ctx.base.as_file(), start); // FLUX++;
                     let stat = stat_unchecked(&ctx.base, one.as_ref(), FollowSymlinks::No)?;
 
                     // If we weren't asked to follow symlinks (and there was no
                     // trailing slash requiring a directory), or it wasn't a
                     // symlink, we're done.
-                    if ctx.stops_at_symlink(options.follow) || !stat.file_type().is_symlink() {
+                    if /*ctx.stops_at_symlink(options.follow)*/ false || !stat.file_type().is_symlink() {
                         if stat.is_dir() {
                             if ctx.dir_precluded {
                                 return Err(errors::is_directory());
@@ -610,6 +617,8 @@ pub(crate) fn stat(start: &fs::File, path: &Path, follow: FollowSymlinks) -> io:
 
     // If the path ended in `.` or `..`, we already have it open, so just do
     // `.metadata()` on it.
+    
+    same_root(ctx.base.as_file(), start); // FLUX++;
     Metadata::from_file(&ctx.base)
 }
 

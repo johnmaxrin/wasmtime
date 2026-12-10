@@ -14,7 +14,9 @@ use std::path::{Component, Path};
 /// including `..` or an absolute path).
 /// 
 
-#[flux_rs::ignore]
+// #[flux_rs::trusted]
+#[flux::sig(fn(MaybeOwnedFile[@o, @id, @r], &Path)
+    -> io::Result<(MaybeOwnedFile{f: f.root == r}, &OsStr)>)]
 pub(crate) fn open_parent<'path, 'borrow>(
     start: MaybeOwnedFile<'borrow>,
     path: &'path Path,
@@ -24,7 +26,7 @@ pub(crate) fn open_parent<'path, 'borrow>(
     let dir = if dirname.as_os_str().is_empty() {
         start
     } else {
-        MaybeOwnedFile::owned(open_dir(&start, dirname)?)
+        MaybeOwnedFile::owned(open_dir(start.as_file(), dirname)?) //FLUX ++ ; &start
     };
 
     Ok((dir, basename.as_os_str()))
@@ -40,6 +42,8 @@ pub(crate) fn open_parent<'path, 'borrow>(
 ///  - Append a `.` to a path with a trailing `..` to avoid requiring our
 ///    callers to special-case `..`.
 ///  - Bare absolute paths are ok.
+
+#[flux_rs::trusted]
 fn split_parent(path: &Path) -> Option<(&Path, Component<'_>)> {
     if path.as_os_str().is_empty() {
         return None;

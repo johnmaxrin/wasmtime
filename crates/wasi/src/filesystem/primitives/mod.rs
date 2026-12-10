@@ -7,6 +7,7 @@
 #![allow(trivial_numeric_casts, reason = "typedefs are platform-specific")]
 #![allow(clippy::useless_conversion, reason = "typedefs are platform-specific")]
 
+use std::ops::Deref;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 use std::{fs, io};
@@ -20,7 +21,6 @@ mod open_unchecked_error;
 
 mod errors;
 mod manually;
-
 
 #[cfg(test)]
 mod tests;
@@ -41,7 +41,6 @@ use open_parent::open_parent;
 use open_unchecked_error::*;
 use sys::*;
 
-
 pub(crate) use file_type::FileType;
 pub(crate) use metadata::Metadata;
 pub(crate) use open_options::*;
@@ -49,6 +48,8 @@ pub(crate) use sys::open_ambient_dir;
 pub(crate) use sys::read_dir;
 pub(crate) use sys::set_times;
 pub(crate) use sys::set_times_nofollow;
+
+use crate::filesystem::primitives::maybe_owned_file::same_root;
 
 /// Set the timestamps of the file or directory that `fd` itself refers to.
 pub(crate) fn set_times_on_fd(
@@ -71,8 +72,9 @@ pub(crate) fn set_times_on_fd(
     fd.set_times(times)
 }
 
-
-#[flux_rs::ignore]
+// #[flux_rs::trusted]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
+    -> io::Result<fs::File{f: f.root == r}>)]
 pub(crate) fn open(start: &fs::File, path: &Path, options: &OpenOptions) -> io::Result<fs::File> {
     #[cfg(any(
         windows,
@@ -107,7 +109,7 @@ pub(crate) enum FollowSymlinks {
 /// path never escapes the directory tree rooted at `start`, and additionally
 /// verifying that the link target is not absolute.
 
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path) -> io::Result<PathBuf>)]
 pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
     // On most platforms `read_link` is implemented by `open`ing up the parent
     // component of the path and then calling `read_link_unchecked` on the last
@@ -138,7 +140,7 @@ pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
 /// returned if the target path is absolute.
 #[cfg(not(windows))]
 #[inline]
-#[flux_rs::ignore]
+#[flux::sig(fn(&Path, &fs::File[@id, @r], &Path) -> io::Result<()>)]
 pub(crate) fn symlink(old_path: &Path, new_start: &fs::File, new_path: &Path) -> io::Result<()> {
     // Don't allow creating symlinks to absolute paths. This isn't strictly
     // necessary to preserve the sandbox, since `open` will refuse to follow
@@ -148,10 +150,10 @@ pub(crate) fn symlink(old_path: &Path, new_start: &fs::File, new_path: &Path) ->
     if old_path.has_root() {
         return Err(errors::escape_attempt());
     }
-
-    let new_start = MaybeOwnedFile::borrowed(new_start);
-    let (new_dir, new_basename) = open_parent(new_start, new_path)?;
-    symlink_unchecked(old_path, &new_dir, new_basename.as_ref())
+    let (new_dir, new_basename) = open_parent(MaybeOwnedFile::borrowed(new_start), new_path)?;
+    let d = new_dir.as_file();
+    same_root(d, new_start);
+    symlink_unchecked(old_path, d, new_basename.as_ref())
 }
 
 /// Perform a `symlink_file`-like operation, ensuring that the resolution of
@@ -198,18 +200,17 @@ pub(crate) fn symlink_dir(
 /// This is implemented by `open`ing up the parent component of the path and
 /// then calling `create_dir_unchecked` on the last component.
 
-#[flux_rs::ignore]
 pub(crate) fn create_dir(start: &fs::File, path: &Path) -> io::Result<()> {
-    let start = MaybeOwnedFile::borrowed(start);
-
     // As a special case, `create_dir` ignores a trailing slash rather than
     // treating it as equivalent to a trailing slash-dot, so strip any trailing
     // slashes.
+
     let path = strip_dir_suffix(path);
+    let (dir, basename) = open_parent(MaybeOwnedFile::borrowed(start), &path)?;
 
-    let (dir, basename) = open_parent(start, &path)?;
-
-    create_dir_unchecked(&dir, basename.as_ref())
+    let d = dir.as_file();
+    same_root(d, start); // Flux must prove d.root == start.root; FLUX++
+    create_dir_unchecked(d, basename.as_ref())
 }
 
 /// Perform a `linkat`-like operation, ensuring that the resolution of both
@@ -218,25 +219,26 @@ pub(crate) fn create_dir(start: &fs::File, path: &Path) -> io::Result<()> {
 /// This is implemented by `open`ing up the parent component of each path and
 /// then calling `hard_link_unchecked` on the last components.
 
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@oa, @ora], &Path, &fs::File[@na, @nra], &Path) -> io::Result<()>)]
 pub(crate) fn hard_link(
     old_start: &fs::File,
     old_path: &Path,
     new_start: &fs::File,
     new_path: &Path,
 ) -> io::Result<()> {
-    let old_start = MaybeOwnedFile::borrowed(old_start);
-    let new_start = MaybeOwnedFile::borrowed(new_start);
 
-    let (old_dir, old_basename) = open_parent(old_start, old_path)?;
-    let (new_dir, new_basename) = open_parent(new_start, new_path)?;
+    let (old_dir, old_basename) = open_parent(MaybeOwnedFile::borrowed(old_start), old_path)?;
+    let (new_dir, new_basename) = open_parent(MaybeOwnedFile::borrowed(new_start), new_path)?;
 
-    hard_link_unchecked(
-        &old_dir,
-        old_basename.as_ref(),
-        &new_dir,
-        new_basename.as_ref(),
-    )
+    let od = old_dir.as_file();
+    let nd = new_dir.as_file();
+    
+    // FLUX++
+    same_root(od, old_start);
+    same_root(nd, new_start);
+    // FLUX++
+
+    hard_link_unchecked(od, old_basename.as_ref(), nd, new_basename.as_ref())
 }
 
 /// Perform a `renameat`-like operation, ensuring that the resolution of both
@@ -244,28 +246,33 @@ pub(crate) fn hard_link(
 ///
 /// This is implemented by `open`ing up the parent component of each path and
 /// then calling `rename_unchecked` on the last components.
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@oa, @ora], &Path, &fs::File[@na, @nra], &Path) -> io::Result<()>)]
 pub(crate) fn rename(
     old_start: &fs::File,
     old_path: &Path,
     new_start: &fs::File,
     new_path: &Path,
 ) -> io::Result<()> {
+    // Preserve the original references.
+    let old_start_file = old_start;
+    let new_start_file = new_start;
+
+    // Wrap the references.
     let old_start = MaybeOwnedFile::borrowed(old_start);
     let new_start = MaybeOwnedFile::borrowed(new_start);
 
-    // As a special case, `rename` ignores a trailing slash rather than treating
-    // it as equivalent to a trailing slash-dot, so strip any trailing slashes
-    // for the purposes of `open_parent`.
-    //
-    // And remember whether either path ended with a slash so that we can still
-    // fail if the source isn't a directory.
     let requires_dir = path_has_trailing_slash(old_path) || path_has_trailing_slash(new_path);
     let old_path = strip_dir_suffix(old_path);
     let new_path = strip_dir_suffix(new_path);
 
     let (old_dir, old_basename) = open_parent(old_start, &old_path)?;
     let (new_dir, new_basename) = open_parent(new_start, &new_path)?;
+
+    let od = old_dir.as_file();
+    let nd = new_dir.as_file();
+
+    same_root(od, old_start_file);
+    same_root(nd, new_start_file);
 
     // A trailing slash on either path requires the source to be a directory.
     //
@@ -303,35 +310,29 @@ pub(crate) fn rename(
     )
 }
 
-
-
-
-
-
 /// Open a directory by performing an `openat`-like operation, ensuring that
 /// the resolution of the path never escapes the directory tree rooted at
 /// `start`.
 #[inline]
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path) -> io::Result<fs::File{f: f.root == r}>)]
 fn open_dir(start: &fs::File, path: &Path) -> io::Result<fs::File> {
     open(start, path, &dir_options())
 }
 
-
-
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path) -> io::Result<()>)]
 pub(crate) fn remove_file(start: &fs::File, path: &Path) -> io::Result<()> {
     #[cfg(target_os = "freebsd")]
     if sys::remove_file_fast(start, path)? {
         return Ok(());
     }
 
-    let start = MaybeOwnedFile::borrowed(start);
-    let (dir, basename) = open_parent(start, path)?;
-    remove_file_unchecked(&dir, basename.as_ref())
+    let (dir, basename) = open_parent(MaybeOwnedFile::borrowed(start), path)?;
+    let d = dir.as_file();
+    same_root(d, start);
+    remove_file_unchecked(d, basename.as_ref())
 }
 
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path) -> io::Result<()>)]
 pub(crate) fn remove_dir(start: &fs::File, path: &Path) -> io::Result<()> {
     // FreeBSD's kernel removes a symlink's target for `link/`, so leave
     // trailing slashes to the checks below.
@@ -347,6 +348,11 @@ pub(crate) fn remove_dir(start: &fs::File, path: &Path) -> io::Result<()> {
     if path_has_trailing_slash(path) {
         let stripped = strip_dir_suffix(path);
         if let Ok((dir, basename)) = open_parent(MaybeOwnedFile::borrowed(start), &stripped) {
+            // FLUX++
+            let d = dir.as_file();
+            same_root(d, start);
+            // FLUX++
+
             let basename = Path::new(basename);
             match stat_unchecked(&dir, basename, FollowSymlinks::No) {
                 Ok(m) if m.is_dir() => return remove_dir_unchecked(&dir, basename),
@@ -358,9 +364,12 @@ pub(crate) fn remove_dir(start: &fs::File, path: &Path) -> io::Result<()> {
         }
     }
 
-    let start = MaybeOwnedFile::borrowed(start);
-    let (dir, basename) = open_parent(start, path)?;
-    remove_dir_unchecked(&dir, basename.as_ref())
+    // FLUX++
+    let (dir, basename) = open_parent(MaybeOwnedFile::borrowed(start), path)?;
+    let d = dir.as_file();
+    same_root(d, start);
+    remove_dir_unchecked(d, basename.as_ref())
+    // FLUX++
 }
 
 #[flux_rs::ignore]

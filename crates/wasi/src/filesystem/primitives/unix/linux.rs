@@ -23,6 +23,9 @@ use std::time::SystemTime;
 /// [`openat2` documentation]: https://man7.org/linux/man-pages/man2/openat2.2.html
 ///
 /// On older Linux, fall back to `manually::open`.
+#[flux_rs::trusted]
+#[flux::sig(fn(&fs::File[@id, @r], &Path, &OpenOptions)
+    -> io::Result<Option<fs::File{f: f.root == r}>>)]
 pub(crate) fn open_fast(
     start: &fs::File,
     path: &Path,

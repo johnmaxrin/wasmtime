@@ -61,7 +61,7 @@ pub(crate) const MAX_SYMLINK_EXPANSIONS: u8 = 40;
 pub(super) use oflags::*;
 
 
-#[flux_rs::ignore]
+#[flux::sig(fn(&fs::File[@id, @r], &Path) -> io::Result<PathBuf>)]
 pub(crate) fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
     let start = MaybeOwnedFile::borrowed(start);
     let (dir, basename) = open_parent(start, path)?;

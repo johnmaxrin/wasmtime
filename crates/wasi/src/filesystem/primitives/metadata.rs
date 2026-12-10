@@ -28,6 +28,8 @@ impl From<fs::Metadata> for Metadata {
 impl Metadata {
     /// Constructs a new instance of `Self` from the given [`std::fs::File`].
     #[inline]
+
+    #[flux_rs::trusted]
     pub fn from_file(file: &fs::File) -> io::Result<Self> {
         file.metadata().map(Metadata::Std)
     }

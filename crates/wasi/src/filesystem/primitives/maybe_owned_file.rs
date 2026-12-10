@@ -125,14 +125,26 @@ pub(crate) fn open_unchecked_child(start: &fs::File, path: &Path, options: &Open
     open_unchecked(start, path, options)
 }
 
+#[flux_rs::trusted]
+#[flux::sig(fn(&fs::File[@a, @r], &fs::File[@b, r]))]
+pub(crate) fn same_root(_dir: &fs::File, _start: &fs::File) {}
+
+
+impl<'borrow> MaybeOwnedFile<'borrow> {
+    #[flux::sig(fn(&MaybeOwnedFile[@o, @id, @r]) -> &fs::File[id, r])]
+    pub(super) fn as_file(&self) -> &fs::File {
+        match self {
+            Self::Borrowed(file) => file,
+            Self::Owned(file) => file,
+        }
+    }
+}
 
 impl<'borrow> Deref for MaybeOwnedFile<'borrow> {
     
     type Target = fs::File; 
 
     #[inline]
-    #[flux_rs::sig(fn(&MaybeOwnedFile[@o, @id, @root])
-        -> &<MaybeOwnedFile as Deref>::Target[id, root])]
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Borrowed(file) => file,

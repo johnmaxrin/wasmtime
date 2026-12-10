@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// *Unsandboxed* function similar to `stat`, but which does not perform
 /// sandboxing.
+/// 
+#[flux_rs::trusted]
 pub(crate) fn stat_unchecked(
     start: &fs::File,
     path: &Path,
